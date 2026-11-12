@@ -1,7 +1,7 @@
 /*****************************************************************************
 * | File      	:   EPD_7in5h.h
 * | Author      :   Waveshare team
-* | Function    :   7.5inch e-paper (H)
+* | Function    :   7.5inch e-paper (G)
 * | Info        :
 *----------------
 * |	This version:   V1.0
