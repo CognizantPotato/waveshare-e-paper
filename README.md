@@ -1,4 +1,35 @@
-﻿# 说明 explain
+# HTTP image frame firmware
+
+This fork runs an ESP32-S3 and a Waveshare 7.3-inch E (800 × 480) panel. Open [HttpImageRetrieverRunner.ino](HttpImageRetrieverRunner/HttpImageRetrieverRunner.ino) in Arduino IDE. The Waveshare platform examples follow below.
+
+| Panel signal | SCK | MOSI / DIN | CS | DC | RST | BUSY |
+|---|---|---|---|---|---|---|
+| ESP32-S3 GPIO | 13 | 11 | 10 | 9 | 8 | 7 |
+
+From the repository root, copy the example once and edit the local header with your Wi-Fi credentials, server address and optional API key. Git ignores the local header.
+
+```sh
+cd HttpImageRetrieverRunner/src/HttpImageRetriever
+cp -n HttpImageRetrieverConfig.example.h HttpImageRetrieverConfig.local.h
+cd ../../..
+```
+
+The firmware uses plain HTTP. By default, `GET /version` returns JSON such as `{"version": 42}`. Change the unsigned integer when the frame changes. `GET /current-image` returns 192,000 raw panel bytes (two pixels per byte). On a timer wake the runner checks the version, redraws on a change, and schedules the next check on a ten-minute cycle. Serial output is at 9600 baud.
+
+**Build from the repository root** with Arduino CLI 1.3.1. CI uses the ESP32-S3 Dev Module profile with OPI PSRAM. Verify the module and memory settings on your board before uploading.
+
+```sh
+index=https://espressif.github.io/arduino-esp32/package_esp32_index.json
+arduino-cli core update-index --additional-urls "$index"
+arduino-cli core install esp32:esp32@3.3.7 --additional-urls "$index"
+arduino-cli compile --fqbn esp32:esp32:esp32s3:PSRAM=opi HttpImageRetrieverRunner
+```
+
+For the standalone panel diagnostic, vendor updates, and the hardware smoke test, see the [maintenance guide](MAINTENANCE.md).
+
+---
+
+# 说明 explain
 Development 分支用于存放用户的提交的修改代码，经验证后，我们将移植到主分支中；非常感谢您对我们的支持</br>
 The Development branch is used to store the modified code submitted by users. After verification, we will migrate it to the main branch. Thank you very much for your support </br>
 

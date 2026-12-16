@@ -1,78 +1,42 @@
-# Repo Maintenance
+# Maintaining the HTTP image frame
 
-This repository is a private, long-lived base for personal e-paper projects.
-It only pulls changes from the official Waveshare repository and does not push
-changes back upstream.
+The public fork's default branch is `starter/http-image-retriever`. The `vendor/upstream` branch mirrors Waveshare's `master`. The archive and snapshot branches preserve older layouts.
 
-## Branch model
+## Firmware changes
 
-- `master`
-  Retired historical branch. It is no longer intended for ongoing work and may
-  only remain locally for reference.
-- `archive/master-2026-03-29`
-  Explicit archive copy of the old `master` state before the repository was
-  re-centered around the upstream-syncable starter branch.
-- `codex/http-image-retriever-snapshot`
-  Snapshot of the previous custom layout where `Arduino_R4` was removed.
-- `vendor/upstream`
-  Vendor tracking branch that mirrors the official Waveshare branch used for
-  updates.
-- `starter/http-image-retriever`
-  Reusable base branch for future projects and future downstream repositories.
+Branch from the current starter, change the sketch, and open a pull request back to the starter. The Frame firmware check compiles both sketches with the board profile in the [README](README.md) and checks the vendor files. Local credentials belong in the ignored config header.
 
-## Remote model
+The HTTP client and wake/draw cycle live in `HttpImageRetrieverRunner`. The production sketch includes the 7.3-inch E driver directly so it opens in the IDE from a fresh checkout.
 
-- `origin`
-  Your personal GitHub fork.
-- `upstream`
-  Official Waveshare repository: `https://github.com/waveshareteam/e-Paper.git`
+## Waveshare updates
 
-As of 2026-03-29, the official default branch is `upstream/master`, not `main`.
+The [sync workflow](.github/workflows/upstream-sync.yml) refreshes the mirror daily at 22:00 UTC and offers a PR when the mirror contains new commits. Use **Run workflow** on the starter for a manual check. If GitHub disables the schedule for inactivity, enable it in Actions and run it once.
 
-## Normal project flow
+1. Review the vendor PR. Run `scripts/check-frame-vendor.sh` on the proposed merge or inspect the Frame firmware check. The script compares exact driver copies and checks reviewed Git blob IDs for the customized files.
+2. For an exact-copy difference, copy the listed file from `Arduino_R4/src` to the matching runner path. For a changed baseline, inspect the vendor diff, port applicable changes, and update the reviewed blob in the script. The adapted files are the runner's two `Config/DEV_Config` files and the diagnostic's reduced `Examples/EPD_Test.h`.
+3. If edits or conflict resolution are needed, use an integration branch. This also runs PR checks if GitHub omitted them on a PR opened with the default workflow token.
 
-Use `starter/http-image-retriever` as the base for new work:
-
-```bash
-git checkout starter/http-image-retriever
-git checkout -b my-project-branch
+```sh
+git fetch origin
+git switch -c sync/frame-vendor origin/starter/http-image-retriever
+git merge --no-ff origin/vendor/upstream
+# Resolve conflicts, refresh copies or review board adaptations here.
+scripts/check-frame-vendor.sh
+git push -u origin sync/frame-vendor
 ```
 
-If you want a separate repository for a project, fork or clone from
-`starter/http-image-retriever` rather than from `vendor/upstream`.
+Open the integration PR into the starter. Compare a listed baseline with the current vendor file using `git diff OLD_BLOB "$(git hash-object Arduino_R4/src/Config/DEV_Config.cpp)"` for that path. Merge a passing sync PR with **Create a merge commit** so the next ancestry check recognizes the vendor commits. Close any superseded sync PR after the integration lands.
 
-For GitHub repository settings, `starter/http-image-retriever` should be the
-default branch so scheduled sync automation runs there and all new work starts
-from the maintained base.
+## Panel diagnostic and hardware verification
 
-## Upstream sync flow
+Assemble the Waveshare drawing demo as a standalone Arduino sketch. This uses the runner's board configuration and driver, plus the demo, fonts, and GUI from the current vendor tree.
 
-The GitHub Actions workflow in `.github/workflows/upstream-sync.yml`:
-
-1. Fetches `upstream/master`
-2. Force-updates `origin/vendor/upstream` to match that vendor state
-3. Opens or reuses a pull request from `vendor/upstream` into
-   `starter/http-image-retriever`
-
-This keeps vendor ingestion automatic while preserving a review step before
-changes land in your reusable starter branch.
-
-If the PR merges cleanly, your starter branch picks up the upstream vendor
-changes alongside your custom project files. If the PR shows conflicts, resolve
-them in the PR or locally and merge intentionally.
-
-## Manual sync commands
-
-If you ever want to run the update flow locally:
-
-```bash
-git fetch upstream
-git checkout vendor/upstream
-git reset --hard upstream/master
-git push --force-with-lease origin vendor/upstream
-git checkout starter/http-image-retriever
-git merge vendor/upstream
+```sh
+diagnostic_dir=$(mktemp -d)
+scripts/prepare-panel-diagnostic.sh "$diagnostic_dir"
+arduino-cli compile --fqbn esp32:esp32:esp32s3:PSRAM=opi "$diagnostic_dir/PanelDiagnostic"
 ```
 
-Only run the merge locally when you want to resolve conflicts by hand instead of
-through the pull request flow.
+Open the generated `PanelDiagnostic.ino` to run it on the frame. It draws the test pattern once, clears the panel, then sleeps the display. Upload the production runner again to resume image retrieval.
+
+For changes to the driver, pins, or memory settings, run the production firmware against the configured server. Check the serial log at 9600 baud for PSRAM detection, a changed version fetching 192,000 bytes, and a successful draw. Confirm the displayed image visually. Leave the version unchanged through the next timer wake and verify that the frame skips the redraw.
