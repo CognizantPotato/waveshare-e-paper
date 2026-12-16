@@ -14,7 +14,11 @@ cp -n HttpImageRetrieverConfig.example.h HttpImageRetrieverConfig.local.h
 cd ../../..
 ```
 
-The firmware uses plain HTTP. By default, `GET /version` returns JSON such as `{"version": 42}`. Change the unsigned integer when the frame changes. `GET /current-image` returns 192,000 raw panel bytes (two pixels per byte). On a timer wake the runner checks the version, redraws on a change, and schedules the next check on a ten-minute cycle. Serial output is at 9600 baud.
+The firmware uses plain HTTP. By default, `GET /version` returns JSON such as `{"version": 42}`. Change the unsigned integer when the frame changes. `GET /current-image` returns 192,000 raw panel bytes (two pixels per byte). On the frame’s Olimex ESP32-S3-DevKit-LiPo Rev B, the runner polls the version every 30 seconds with external power and every 10 minutes on battery. Each wake samples the power source before Wi-Fi connects. Plugging in during a battery sleep takes effect at the next wake (up to 10 minutes). Serial output at 9600 baud reports the detected source, estimated cell voltage, warning state, and polling interval.
+
+A small battery symbol appears in the upper-right corner at or below 3.55 V on battery. It clears above 3.70 V or on external power. When the server version or warning changes, the runner fetches the latest frame on the first eligible poll and draws it in a single refresh. Full redraws are spaced at least 180 seconds apart across timer wakes, following the [panel guidance](https://www.waveshare.com/wiki/7.3inch_e-Paper_HAT_%28E%29_Manual). If the server is unavailable, the displayed image and icon persist until a successful update.
+
+The ESP32-S3 build assumes the Olimex board’s onboard dividers on GPIO5 (external supply) and GPIO6 (battery). Boards with different wiring need a matching sensing configuration in `src/FramePower` inside the sketch. [Olimex sensing example](https://github.com/OLIMEX/ESP32-S3-DevKit-LiPo/blob/main/SOFTWARE/Arduino/ESP32-S3-DevKit-Lipo-bat-sense/ESP32-S3-DevKit-Lipo-bat-sense.ino)
 
 **Build from the repository root** with Arduino CLI 1.3.1. CI uses the ESP32-S3 Dev Module profile with OPI PSRAM. Verify the module and memory settings on your board before uploading.
 

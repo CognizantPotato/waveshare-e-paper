@@ -1,18 +1,26 @@
 #include "src/HttpImageRetriever/HttpImageRetriever.h"
 #include "src/Config/DEV_Config.h"
+#include "src/FramePower/FramePower.h"
 #include "src/e-Paper/EPD_7in3e.h"
 
 #if defined(ESP32)
+#include <time.h>
 #include <WiFi.h>
 #include <esp_sleep.h>
 #include <esp_heap_caps.h>
 #endif
 
 HttpImageRetriever g_http_image_retriever;
-static const uint32_t kRefreshIntervalMs = 10UL * 60UL * 1000UL;  // 10 minutes
+#if defined(ESP32)
+RTC_DATA_ATTR
+#endif
+static bool g_displayed_low_battery = false;
 static const uint32_t kMinimumSleepMs = 1000UL;
 static const size_t kEpd7in3eImageBytes = ((EPD_7IN3E_WIDTH + 1) / 2) * EPD_7IN3E_HEIGHT;
-static bool g_timer_wake = false;
+#if defined(ESP32)
+// The ESP32 system clock continues across timer deep sleep.
+RTC_DATA_ATTR static time_t g_next_panel_refresh = 0;
+#endif
 
 static void PrintUint64(uint64_t value)
 {
@@ -54,24 +62,7 @@ VersionCheckResult RunHttpImageRetrieverVersionCheck()
     return result;
 }
 
-static bool ClearEpaperOnBoot()
-{
-    Serial.println("Clearing e-paper...");
-    if (DEV_Module_Init() != 0) {
-        Serial.println("DEV_Module_Init failed.");
-        return false;
-    }
-
-    EPD_7IN3E_Init();
-    EPD_7IN3E_Clear(EPD_7IN3E_WHITE);
-    EPD_7IN3E_Sleep();
-    DEV_Module_Exit();
-
-    Serial.println("E-paper cleared.");
-    return true;
-}
-
-static void HandleVersionCheckCycle(const char *phase_label)
+static void HandleVersionCheckCycle(const char *phase_label, bool show_low_battery)
 {
     Serial.print("[");
     Serial.print(phase_label);
@@ -89,7 +80,13 @@ static void HandleVersionCheckCycle(const char *phase_label)
         return;
     }
 
-    if (result.update_needed) {
+    if (result.update_needed || show_low_battery != g_displayed_low_battery) {
+#if defined(ESP32)
+        if (time(nullptr) < g_next_panel_refresh) {
+            Serial.println("Display update pending until the panel refresh interval elapses.");
+            return;
+        }
+#endif
         Serial.println("Update required. Fetching image...");
 
         char *image_buffer = NULL;
@@ -112,19 +109,25 @@ static void HandleVersionCheckCycle(const char *phase_label)
             return;
         }
 
-        Serial.println("Clearing and drawing image to e-paper...");
+        Serial.println("Drawing image to e-paper...");
         if (DEV_Module_Init() != 0) {
             Serial.println("DEV_Module_Init failed before draw.");
             g_http_image_retriever.FreeHttpBuffer(image_buffer);
             return;
         }
 
+        if (show_low_battery) {
+            DrawLowBatteryIcon(reinterpret_cast<uint8_t *>(image_buffer));
+        }
         EPD_7IN3E_Init();
-        EPD_7IN3E_Clear(EPD_7IN3E_WHITE);
+#if defined(ESP32)
+        g_next_panel_refresh = time(nullptr) + 180;
+#endif
         EPD_7IN3E_Display(reinterpret_cast<UBYTE *>(image_buffer));
         EPD_7IN3E_Sleep();
         DEV_Module_Exit();
 
+        g_displayed_low_battery = show_low_battery;
         g_http_image_retriever.FreeHttpBuffer(image_buffer);
 
         if (g_http_image_retriever.StoreLocalVersion(result.remote_version)) {
@@ -137,11 +140,11 @@ static void HandleVersionCheckCycle(const char *phase_label)
     }
 }
 
-static void SleepUntilNextRefresh(uint32_t cycle_elapsed_ms)
+static void SleepUntilNextRefresh(uint32_t cycle_elapsed_ms, uint32_t interval_ms)
 {
     uint32_t sleep_ms = 0;
-    if (cycle_elapsed_ms < kRefreshIntervalMs) {
-        sleep_ms = kRefreshIntervalMs - cycle_elapsed_ms;
+    if (cycle_elapsed_ms < interval_ms) {
+        sleep_ms = interval_ms - cycle_elapsed_ms;
     }
     if (sleep_ms == 0) {
         Serial.println("Cycle exceeded refresh interval; scheduling minimum sleep before retry.");
@@ -186,27 +189,13 @@ void setup()
     Serial.print("Largest free PSRAM block: ");
     Serial.println(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
 #endif
-
-#if defined(ESP32)
-    esp_sleep_wakeup_cause_t wake_cause = esp_sleep_get_wakeup_cause();
-    g_timer_wake = (wake_cause == ESP_SLEEP_WAKEUP_TIMER);
-    Serial.print("Wake cause: ");
-    Serial.println(static_cast<int>(wake_cause));
-#else
-    g_timer_wake = false;
-#endif
-
-    if (!g_timer_wake) {
-        ClearEpaperOnBoot();
-    } else {
-        Serial.println("Timer wake: skipping setup clear; loop will perform periodic check.");
-    }
 }
 
 void loop()
 {
     uint32_t cycle_start_ms = millis();
-    HandleVersionCheckCycle("loop");
+    const FramePower power = ReadFramePower();
+    HandleVersionCheckCycle("loop", power.show_low_battery);
     uint32_t cycle_elapsed_ms = millis() - cycle_start_ms;
-    SleepUntilNextRefresh(cycle_elapsed_ms);
+    SleepUntilNextRefresh(cycle_elapsed_ms, power.interval_ms);
 }
