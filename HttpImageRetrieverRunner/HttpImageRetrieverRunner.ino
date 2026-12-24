@@ -14,7 +14,7 @@ HttpImageRetriever g_http_image_retriever;
 #if defined(ESP32)
 RTC_DATA_ATTR
 #endif
-static bool g_displayed_low_battery = false;
+static BatteryOverlay g_displayed_overlay = {};
 static const uint32_t kMinimumSleepMs = 1000UL;
 static const size_t kEpd7in3eImageBytes = ((EPD_7IN3E_WIDTH + 1) / 2) * EPD_7IN3E_HEIGHT;
 #if defined(ESP32)
@@ -62,7 +62,7 @@ VersionCheckResult RunHttpImageRetrieverVersionCheck()
     return result;
 }
 
-static void HandleVersionCheckCycle(const char *phase_label, bool show_low_battery)
+static void HandleVersionCheckCycle(const char *phase_label, BatteryOverlay overlay)
 {
     Serial.print("[");
     Serial.print(phase_label);
@@ -80,7 +80,7 @@ static void HandleVersionCheckCycle(const char *phase_label, bool show_low_batte
         return;
     }
 
-    if (result.update_needed || show_low_battery != g_displayed_low_battery) {
+    if (result.update_needed || overlay != g_displayed_overlay) {
 #if defined(ESP32)
         if (time(nullptr) < g_next_panel_refresh) {
             Serial.println("Display update pending until the panel refresh interval elapses.");
@@ -116,9 +116,7 @@ static void HandleVersionCheckCycle(const char *phase_label, bool show_low_batte
             return;
         }
 
-        if (show_low_battery) {
-            DrawLowBatteryIcon(reinterpret_cast<uint8_t *>(image_buffer));
-        }
+        DrawBatteryOverlay(reinterpret_cast<uint8_t *>(image_buffer), overlay);
         EPD_7IN3E_Init();
 #if defined(ESP32)
         g_next_panel_refresh = time(nullptr) + 180;
@@ -127,7 +125,7 @@ static void HandleVersionCheckCycle(const char *phase_label, bool show_low_batte
         EPD_7IN3E_Sleep();
         DEV_Module_Exit();
 
-        g_displayed_low_battery = show_low_battery;
+        g_displayed_overlay = overlay;
         g_http_image_retriever.FreeHttpBuffer(image_buffer);
 
         if (g_http_image_retriever.StoreLocalVersion(result.remote_version)) {
@@ -195,7 +193,7 @@ void loop()
 {
     uint32_t cycle_start_ms = millis();
     const FramePower power = ReadFramePower();
-    HandleVersionCheckCycle("loop", power.show_low_battery);
+    HandleVersionCheckCycle("loop", power.overlay);
     uint32_t cycle_elapsed_ms = millis() - cycle_start_ms;
     SleepUntilNextRefresh(cycle_elapsed_ms, power.interval_ms);
 }
