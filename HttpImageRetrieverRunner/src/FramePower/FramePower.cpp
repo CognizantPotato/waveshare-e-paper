@@ -106,6 +106,9 @@ void DrawBatteryOverlay(uint8_t *image, BatteryOverlay overlay)
     } else {
         DrawRange(image, overlay);
         const int width = 2 * ((overlay.lower + overlay.upper + 10) / 20);
-        FillRect(image, x + 6, y + 6, width, 8, EPD_7IN3E_GREEN);
+        const int midpoint = (overlay.lower + overlay.upper) / 2;
+        const uint8_t color = midpoint < 30 ? EPD_7IN3E_RED :
+                              midpoint < 70 ? EPD_7IN3E_YELLOW : EPD_7IN3E_GREEN;
+        FillRect(image, x + 6, y + 6, width, 8, color);
     }
 }
