@@ -26,13 +26,30 @@ uint32_t SampleMillivolts(uint8_t pin)
 }
 #endif
 
-// Every rectangle begins and ends on a packed byte boundary (two pixels).
+constexpr int kStride = (EPD_7IN3E_WIDTH + 1) / 2;
+
+// Choose one ink per element from the original image, including dithered areas.
+uint8_t ContrastInk(const uint8_t *image, int x, int y, int width, int height)
+{
+    int light = 0;
+    for (int row = y; row < y + height; ++row) {
+        for (int col = x; col < x + width; ++col) {
+            const uint8_t pair = image[row * kStride + col / 2];
+            const uint8_t pixel = (col & 1) ? pair & 15 : pair >> 4;
+            if (pixel == EPD_7IN3E_WHITE || pixel == EPD_7IN3E_YELLOW) ++light;
+        }
+    }
+    return light * 2 >= width * height ? EPD_7IN3E_BLACK : EPD_7IN3E_WHITE;
+}
+
+// Odd edges on the one-pixel halo must preserve the neighboring nibble.
 void FillRect(uint8_t *image, int x, int y, int width, int height, uint8_t color)
 {
-    const size_t stride = (EPD_7IN3E_WIDTH + 1) / 2;
-    const uint8_t pair = (color << 4) | color;
     for (int row = y; row < y + height; ++row) {
-        memset(image + row * stride + x / 2, pair, width / 2);
+        for (int col = x; col < x + width; ++col) {
+            uint8_t &pair = image[row * kStride + col / 2];
+            pair = (col & 1) ? (pair & 0xf0) | color : (pair & 0x0f) | (color << 4);
+        }
     }
 }
 }
@@ -76,15 +93,21 @@ void DrawRange(uint8_t *image, BatteryOverlay overlay)
     char label[10];
     const int length = snprintf(label, sizeof(label), "~%d-%d%%", overlay.lower, overlay.upper);
     if (length <= 0 || length >= (int)sizeof(label)) return;
-    int x = EPD_7IN3E_WIDTH - 46 - length * 12;
-    FillRect(image, x - 4, 8, length * 12 + 4, 20, EPD_7IN3E_WHITE);
-    for (int i = 0; i < length; ++i, x += 12) {
-        const char c = label[i];
-        const int index = c == '-' ? 10 : c == '%' ? 11 : c == '~' ? 12 : c - '0';
-        for (int col = 0; col < 5; ++col) {
-            for (int row = 0; row < 7; ++row) {
-                if (glyphs[index][col] & (1 << row)) {
-                    FillRect(image, x + col * 2, 11 + row * 2, 2, 2, EPD_7IN3E_BLACK);
+    const int start = EPD_7IN3E_WIDTH - 46 - length * 12;
+    const uint8_t ink = ContrastInk(image, start, 11, length * 12, 14);
+    // Paint all outlines before any strokes so adjacent squares stay joined.
+    for (int pad = 1; pad >= 0; --pad) {
+        const uint8_t color = pad ? (ink == EPD_7IN3E_BLACK ? EPD_7IN3E_WHITE : EPD_7IN3E_BLACK) : ink;
+        int x = start;
+        for (int i = 0; i < length; ++i, x += 12) {
+            const char c = label[i];
+            const int index = c == '-' ? 10 : c == '%' ? 11 : c == '~' ? 12 : c - '0';
+            for (int col = 0; col < 5; ++col) {
+                for (int row = 0; row < 7; ++row) {
+                    if (glyphs[index][col] & (1 << row)) {
+                        FillRect(image, x + col * 2 - pad, 11 + row * 2 - pad,
+                                 2 + 2 * pad, 2 + 2 * pad, color);
+                    }
                 }
             }
         }
@@ -97,18 +120,23 @@ void DrawBatteryOverlay(uint8_t *image, BatteryOverlay overlay)
     if (!overlay.low && !overlay.upper) return;
     constexpr int x = EPD_7IN3E_WIDTH - 46;
     constexpr int y = 8;
-    FillRect(image, x, y, 38, 20, EPD_7IN3E_WHITE);
-    FillRect(image, x + 2, y + 2, 30, 16, EPD_7IN3E_BLACK);
-    FillRect(image, x + 32, y + 7, 4, 6, EPD_7IN3E_BLACK);
-    FillRect(image, x + 4, y + 4, 26, 12, EPD_7IN3E_WHITE);
-    if (overlay.low) {
-        FillRect(image, x + 6, y + 6, 6, 8, EPD_7IN3E_RED);
-    } else {
-        DrawRange(image, overlay);
-        const int width = 2 * ((overlay.lower + overlay.upper + 10) / 20);
-        const int midpoint = (overlay.lower + overlay.upper) / 2;
-        const uint8_t color = midpoint < 30 ? EPD_7IN3E_RED :
-                              midpoint < 70 ? EPD_7IN3E_YELLOW : EPD_7IN3E_GREEN;
-        FillRect(image, x + 6, y + 6, width, 8, color);
+    const uint8_t ink = ContrastInk(image, x + 2, y + 2, 34, 16);
+    const uint8_t halo = ink == EPD_7IN3E_BLACK ? EPD_7IN3E_WHITE : EPD_7IN3E_BLACK;
+    // Draw only the battery rim and terminal, leaving the empty area transparent.
+    for (int pad = 1; pad >= 0; --pad) {
+        const uint8_t color = pad ? halo : ink;
+        FillRect(image, x + 2 - pad, y + 2 - pad, 30 + 2 * pad, 2 + 2 * pad, color);
+        FillRect(image, x + 2 - pad, y + 16 - pad, 30 + 2 * pad, 2 + 2 * pad, color);
+        FillRect(image, x + 2 - pad, y + 4 - pad, 2 + 2 * pad, 12 + 2 * pad, color);
+        FillRect(image, x + 30 - pad, y + 4 - pad, 2 + 2 * pad, 12 + 2 * pad, color);
+        FillRect(image, x + 32 - pad, y + 7 - pad, 4 + 2 * pad, 6 + 2 * pad, color);
     }
+    if (!overlay.low) DrawRange(image, overlay);
+    const int midpoint = (overlay.lower + overlay.upper) / 2;
+    const int width = overlay.low ? 6 : 2 * ((midpoint + 5) / 10);
+    const uint8_t fill = midpoint < 30 ? EPD_7IN3E_RED :
+                         midpoint < 70 ? EPD_7IN3E_YELLOW : EPD_7IN3E_GREEN;
+    // Separate the fill from photos containing the same color.
+    FillRect(image, x + 5, y + 5, width + 2, 10, EPD_7IN3E_BLACK);
+    FillRect(image, x + 6, y + 6, width, 8, fill);
 }
