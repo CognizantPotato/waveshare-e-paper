@@ -1,4 +1,5 @@
 #include "FramePower.h"
+#include "ChargeEstimate.h"
 #include "../e-Paper/EPD_7in3e.h"
 
 namespace {
@@ -11,33 +12,7 @@ constexpr uint32_t kExternalIntervalMs = 30000;
 constexpr uint32_t kWarnMv = 3550;
 constexpr uint32_t kRecoverMv = 3700;
 RTC_DATA_ATTR bool battery_low = false;
-RTC_DATA_ATTR uint8_t charge_band = 0;
-
-BatteryOverlay ExternalEstimate(uint32_t mv)
-{
-    if (mv < 2800 || mv > 4300) {
-        charge_band = 0;
-        return {};
-    }
-
-    // Approximate single-cell 4.2 V Li-ion curve under light charge.
-    // Each threshold advances the lower bound by five percentage points.
-    // Keep the top band wide: voltage plateaus before charging finishes.
-    static constexpr uint16_t thresholds[] = {
-        3700, 3740, 3770, 3800, 3820, 3840, 3860, 3880,
-        3910, 3940, 3970, 4010, 4050, 4090, 4140
-    };
-    constexpr size_t count = sizeof(thresholds) / sizeof(thresholds[0]);
-    while (charge_band < count && mv >= thresholds[charge_band]) {
-        ++charge_band;
-    }
-    // Require a 15 mV drop below a crossed threshold to reverse it.
-    while (charge_band && mv + 15 < thresholds[charge_band - 1]) {
-        --charge_band;
-    }
-    const uint8_t lower = charge_band * 5;
-    return {false, lower, static_cast<uint8_t>(lower + 25)};
-}
+RTC_DATA_ATTR ChargeEstimate estimate = {};
 
 uint32_t SampleMillivolts(uint8_t pin)
 {
@@ -72,11 +47,10 @@ FramePower ReadFramePower()
     Serial.printf("Power: %s, battery sense: %lu mV, low warning: %s, poll: %lu s\n",
                   external ? "external" : "battery", (unsigned long)battery_mv,
                   battery_low ? "on" : "off", (unsigned long)(interval / 1000));
+    const BatteryOverlay overlay = estimate.Update(external, battery_mv, time(nullptr));
     if (!external) {
-        charge_band = 0;
         return {interval, {battery_low, 0, 0}};
     }
-    const BatteryOverlay overlay = ExternalEstimate(battery_mv);
     if (overlay.upper) {
         Serial.printf("Estimated battery: ~%d-%d%%\n", overlay.lower, overlay.upper);
     } else {
